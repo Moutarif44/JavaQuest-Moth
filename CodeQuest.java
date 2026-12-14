@@ -18,7 +18,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.Random;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * ============================================================
@@ -27,8 +31,12 @@ import java.util.Random;
  *  A modern, animated Java quiz game built with pure Java (Swing + Java2D).
  *  No images, no libraries: everything is drawn with code.
  *
- *  - 3 levels : BEGINNER, INTERMEDIATE, MODERATE (20 questions each)
+ *  - 3 levels : BEGINNER, INTERMEDIATE, MODERATE (23 questions each, incl. code-output puzzles)
  *  - Lives, countdown timer, score, speed bonus and streak bonus
+ *  - Wrong answer? You see the correct answer and WHY (2-3 lines) before moving on
+ *  - Code-snippet questions ("What does this code print?") with syntax colours
+ *  - 12 achievements with pop-up banners, saved between games
+ *  - REVIEW screen after every game: all your mistakes with explanations
  *  - Animated background, particles, screen shake, glow effects
  *  - WIN screen : trophy, rotating rays, confetti, fireworks, star rating
  *  - LOSE screen: broken heart, glitch "GAME OVER", red rain
@@ -43,10 +51,14 @@ import java.util.Random;
  *  CONTROLS:
  *    Mouse click, or keys 1-4 / A-D to answer, BACK button or ESC = menu, M = sound on/off
  *    P = pause   5 / 6 / 7 = lifelines (50/50, skip, +10s)   N = change name   L = leaderboard
+ *    A = achievements (menu)   R = review your mistakes (after a game; LEFT / RIGHT = next / previous)
+ *    After a WRONG answer the game shows the correct answer and a short explanation.
+ *    Click anywhere, or press SPACE / ENTER, to continue.
  *
  *  SAVED FILES (created next to the game, in the folder you run it from):
  *    codequest_scores.txt       player name + best score for each level
  *    codequest_leaderboard.txt  top 5 scores (with names) for each level
+ *    codequest_achievements.txt unlocked achievements
  */
 public class CodeQuest extends JPanel implements ActionListener, MouseListener, MouseMotionListener, KeyListener {
 
@@ -55,7 +67,7 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
     // =====================================================================
     static final int W = 1000, H = 680;
 
-    enum State { NAME, MENU, LEADERBOARD, PLAYING, FEEDBACK, WIN, LOSE }
+    enum State { NAME, MENU, LEADERBOARD, ACHIEVEMENTS, REVIEW, PLAYING, FEEDBACK, WIN, LOSE }
 
     static final String[] LEVEL_NAMES = {"BEGINNER", "INTERMEDIATE", "MODERATE"};
     static final String[] LEVEL_TAGS = {"Java Basics", "OOP & Collections", "Deep Java Knowledge"};
@@ -90,10 +102,14 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
     static class Question {
         final String text;
         final String[] opts; // opts[0] is ALWAYS the correct answer (shuffled when shown)
+        final String why;    // short explanation shown after a wrong answer
+        final String code;   // optional code snippet shown under the question (null = none)
 
-        Question(String text, String correct, String w1, String w2, String w3) {
+        Question(String text, String correct, String w1, String w2, String w3, String why, String code) {
             this.text = text;
             this.opts = new String[]{correct, w1, w2, w3};
+            this.why = why;
+            this.code = code;
         }
     }
 
@@ -121,85 +137,104 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
         int size;
     }
 
-    static Question q(String text, String correct, String w1, String w2, String w3) {
-        return new Question(text, correct, w1, w2, w3);
+    static Question q(String text, String correct, String w1, String w2, String w3, String why) {
+        return new Question(text, correct, w1, w2, w3, why, null);
     }
+
+    /** a question that shows a code snippet (lines separated by \n) */
+    static Question qc(String code, String text, String correct, String w1, String w2, String w3, String why) {
+        return new Question(text, correct, w1, w2, w3, why, code);
+    }
+
+    static final List<String> KEYWORDS = Arrays.asList("int", "double", "boolean", "char", "long", "float", "byte",
+            "short", "void", "new", "for", "while", "do", "if", "else", "return", "try", "catch", "finally", "class",
+            "public", "private", "static", "final", "null", "true", "false", "break", "continue", "throw", "this");
+    static final Pattern TOKEN = Pattern.compile("\"[^\"]*\"|//.*|\\w+|.");
 
     // =====================================================================
     //  QUESTION BANK  (20 per level)
     // =====================================================================
     static Question[] beginner() {
         return new Question[]{
-                q("Which keyword is used to create a new object in Java?", "new", "create", "make", "build"),
-                q("What is the entry point of every Java application?", "main()", "start()", "run()", "init()"),
-                q("Which data type is used to store whole numbers?", "int", "String", "boolean", "double"),
-                q("Which file extension does compiled Java bytecode use?", ".class", ".java", ".exe", ".js"),
-                q("Which symbol is used to end a statement in Java?", ";", ":", ".", ","),
-                q("Which one is a single-line comment in Java?", "// comment", "# comment", "-- comment", "<!-- comment -->"),
-                q("How many bits does an int occupy in Java?", "32 bits", "16 bits", "64 bits", "8 bits"),
-                q("Which package must you import to use the Scanner class?", "java.util", "java.lang", "java.awt", "java.net"),
-                q("Which keyword makes a variable constant (value cannot change)?", "final", "static", "const", "fixed"),
-                q("Which loop is guaranteed to run at least once?", "do-while", "for", "while", "for-each"),
-                q("What is the default value of a boolean instance variable?", "false", "true", "null", "0"),
-                q("Which type is used to store text in Java?", "String", "char", "int", "Text"),
-                q("Which statement prints a line of text to the console?", "System.out.println()", "echo()", "console.log()", "printf.line()"),
-                q("In Java, the first index of an array is?", "0", "1", "-1", "10"),
-                q("Which operator compares two primitive values for equality?", "==", "=", "===", ":="),
-                q("Which of these is NOT a primitive data type?", "String", "int", "char", "boolean"),
-                q("What does JVM stand for?", "Java Virtual Machine", "Java Variable Method", "Joint Visual Machine", "Java Verified Module"),
-                q("Which keyword is used to inherit from a class?", "extends", "inherits", "derives", "imports"),
-                q("What is the result of 5 / 2 when both are int?", "2", "2.5", "3", "2.0"),
-                q("Which keyword immediately exits the nearest loop?", "break", "continue", "stop", "pause")
+                q("Which keyword is used to create a new object in Java?", "new", "create", "make", "build", "The new keyword allocates memory for an object and calls its constructor. Words like create, make or build are not Java keywords, so they cannot be used for this."),
+                q("What is the entry point of every Java application?", "main()", "start()", "run()", "init()", "The JVM starts every program at public static void main(String[] args). start(), run() and init() are ordinary method names that the JVM never calls first."),
+                q("Which data type is used to store whole numbers?", "int", "String", "boolean", "double", "int stores whole numbers. String holds text, boolean holds true or false, and double holds decimal numbers, so none of them is meant for plain whole numbers."),
+                q("Which file extension does compiled Java bytecode use?", ".class", ".java", ".exe", ".js", "The compiler (javac) turns .java source files into .class bytecode files that the JVM runs. .java is the source, .exe is a Windows program and .js is JavaScript."),
+                q("Which symbol is used to end a statement in Java?", ";", ":", ".", ",", "Every Java statement ends with a semicolon. A colon is used in switch labels and the ternary operator, a dot accesses members, and a comma only separates items."),
+                q("Which one is a single-line comment in Java?", "// comment", "# comment", "-- comment", "<!-- comment -->", "Java uses // for a single-line comment. # belongs to Python, -- to SQL and <!-- --> to HTML, and none of them are valid comments in Java."),
+                q("How many bits does an int occupy in Java?", "32 bits", "16 bits", "64 bits", "8 bits", "In Java an int is always 32 bits (4 bytes) on every platform. 16 bits is a short, 64 bits is a long and 8 bits is a byte."),
+                q("Which package must you import to use the Scanner class?", "java.util", "java.lang", "java.awt", "java.net", "Scanner lives in java.util, so you write import java.util.Scanner. java.lang is imported automatically and has no Scanner; java.awt is for GUIs and java.net for networking."),
+                q("Which keyword makes a variable constant (value cannot change)?", "final", "static", "const", "fixed", "A final variable can be assigned only once, which makes it a constant. static only means shared by the class, and const and fixed cannot be used as Java modifiers."),
+                q("Which loop is guaranteed to run at least once?", "do-while", "for", "while", "for-each", "A do-while checks its condition after running the body, so it always runs at least once. for, while and for-each check first and may never run at all."),
+                q("What is the default value of a boolean instance variable?", "false", "true", "null", "0", "Instance boolean variables default to false. null is only for object references, 0 is the default for numeric types, and true is never a default value."),
+                q("Which type is used to store text in Java?", "String", "char", "int", "Text", "String is the class used for text. char holds only a single character, int holds numbers, and there is no type called Text in Java."),
+                q("Which statement prints a line of text to the console?", "System.out.println()", "echo()", "console.log()", "printf.line()", "System.out.println() prints a line to the console. echo() comes from PHP or shell, console.log() is JavaScript, and printf.line() does not exist."),
+                q("In Java, the first index of an array is?", "0", "1", "-1", "10", "Java arrays are zero-indexed, so the first element is at index 0 and the last is at length - 1. Index 1 is the second element and -1 throws an exception."),
+                q("Which operator compares two primitive values for equality?", "==", "=", "===", ":=", "== compares two primitive values for equality. A single = is assignment, and === and := do not exist in Java."),
+                q("Which of these is NOT a primitive data type?", "String", "int", "char", "boolean", "String is a class (a reference type), not a primitive. The eight primitives are byte, short, int, long, float, double, char and boolean."),
+                q("What does JVM stand for?", "Java Virtual Machine", "Java Variable Method", "Joint Visual Machine", "Java Verified Module", "JVM stands for Java Virtual Machine. It runs compiled bytecode, which is why Java programs work on any operating system. The other options are made-up expansions."),
+                q("Which keyword is used to inherit from a class?", "extends", "inherits", "derives", "imports", "A class inherits from another using extends, for example class Dog extends Animal. inherits and derives are not Java keywords, and import only brings in classes from packages."),
+                q("What is the result of 5 / 2 when both are int?", "2", "2.5", "3", "2.0", "With two ints Java does integer division and drops the decimal part, so 5 / 2 is 2. You would need a double operand to get 2.5, and Java never rounds up to 3 here."),
+                q("Which keyword immediately exits the nearest loop?", "break", "continue", "stop", "pause", "break leaves the nearest loop immediately. continue only skips the rest of the current iteration, and stop and pause are not Java keywords."),
+                qc("int a = 7;\nint b = 3;\nSystem.out.println(a % b);", "What does this code print?", "1", "2", "0", "3", "The % operator gives the remainder of a division. 7 divided by 3 is 2 with a remainder of 1, so it prints 1. The answer 2 is what 7 / 3 would give."),
+                qc("String s = \"Hi\";\ns = s + 5;\nSystem.out.println(s);", "What does this code print?", "Hi5", "5Hi", "Hi 5", "Compile error", "When one side of + is a String, Java joins both sides as text, so \"Hi\" + 5 becomes Hi5. The number goes after the text, no space is added, and there is no error."),
+                qc("for (int i = 0; i < 3; i++) {\n    System.out.print(i);\n}", "What does this loop print?", "012", "123", "0123", "3", "i starts at 0 and the loop runs while i < 3, so it prints 0, 1 and 2. The value 3 is never printed because the condition i < 3 is false at that point.")
         };
     }
 
     static Question[] intermediate() {
         return new Question[]{
-                q("Making fields private and using getters/setters is called?", "Encapsulation", "Inheritance", "Polymorphism", "Overloading"),
-                q("Which collection does NOT allow duplicate elements?", "HashSet", "ArrayList", "LinkedList", "Vector"),
-                q("Method overloading means?", "Same name, different parameters", "Same name, same parameters in a subclass", "Different name, same parameters", "Hiding a parent field"),
-                q("Which keyword refers to the parent class?", "super", "this", "parent", "base"),
-                q("ArrayList implements which interface?", "List", "Map", "Set", "Stack"),
-                q("Which exception is thrown by 10 / 0 with integers?", "ArithmeticException", "NullPointerException", "IOException", "NumberFormatException"),
-                q("How do you declare a constant shared by every object of a class?", "static final", "volatile", "abstract", "transient"),
-                q("Which block always executes after try-catch (normally)?", "finally", "catch", "throw", "throws"),
-                q("What does \"Java\".length() return?", "4", "5", "3", "6"),
-                q("Which class is the parent of all classes in Java?", "Object", "Class", "Main", "System"),
-                q("An abstract class can contain?", "Both abstract and concrete methods", "Only abstract methods", "Only concrete methods", "Only static methods"),
-                q("Which of these is a checked exception?", "IOException", "NullPointerException", "ArithmeticException", "ArrayIndexOutOfBoundsException"),
-                q("HashMap stores data as?", "Key-value pairs", "Index-value pairs", "Sorted lists only", "Stack frames"),
-                q("In an instance method, 'this' refers to?", "The current object", "The parent class", "The main thread", "The static context"),
-                q("Which method compares the CONTENT of two Strings?", "equals()", "==", "compareRef()", "same()"),
-                q("Methods in an interface (without a modifier) are implicitly?", "public abstract", "private", "protected final", "static"),
-                q("Which keyword lets only one thread run a block at a time?", "synchronized", "volatile", "transient", "native"),
-                q("What is the wrapper class of the primitive int?", "Integer", "Int", "Number", "Long"),
-                q("What does ArrayList.size() return?", "Number of elements", "Capacity of the list", "Last index", "Memory used in bytes"),
-                q("Which loop is best to iterate a collection without an index?", "for-each loop", "do-while loop", "while(true) loop", "goto loop")
+                q("Making fields private and using getters/setters is called?", "Encapsulation", "Inheritance", "Polymorphism", "Overloading", "Encapsulation hides data by making fields private and exposing them through getters and setters. Inheritance reuses a parent class, polymorphism means many forms, and overloading is about methods."),
+                q("Which collection does NOT allow duplicate elements?", "HashSet", "ArrayList", "LinkedList", "Vector", "A Set such as HashSet does not allow duplicates. ArrayList, LinkedList and Vector are Lists, which happily store the same value many times."),
+                q("Method overloading means?", "Same name, different parameters", "Same name, same parameters in a subclass", "Different name, same parameters", "Hiding a parent field", "Overloading is the same method name with different parameter lists in one class. The same signature in a subclass is overriding, and hiding a parent field is field hiding."),
+                q("Which keyword refers to the parent class?", "super", "this", "parent", "base", "super refers to the parent class, for example super.method() or super(...). this refers to the current object, and parent and base are not Java keywords."),
+                q("ArrayList implements which interface?", "List", "Map", "Set", "Stack", "ArrayList implements the List interface. Map is implemented by HashMap, Set by HashSet, and Stack is a separate class, not an interface."),
+                q("Which exception is thrown by 10 / 0 with integers?", "ArithmeticException", "NullPointerException", "IOException", "NumberFormatException", "Dividing an integer by zero throws ArithmeticException. NullPointerException is for null references, IOException for I/O problems and NumberFormatException for bad number text."),
+                q("How do you declare a constant shared by every object of a class?", "static final", "volatile", "abstract", "transient", "static gives one copy shared by every object and final makes it unchangeable, so together they make a class constant. volatile, abstract and transient do not create constants."),
+                q("Which block always executes after try-catch (normally)?", "finally", "catch", "throw", "throws", "finally runs after try and catch whether or not an exception occurred. catch only runs when an exception is thrown, and throw and throws are used to raise or declare exceptions."),
+                q("What does \"Java\".length() return?", "4", "5", "3", "6", "\"Java\".length() is 4 because the text has four characters: J, a, v and a. length() counts characters only, with nothing extra added."),
+                q("Which class is the parent of all classes in Java?", "Object", "Class", "Main", "System", "Every class in Java extends java.lang.Object, directly or indirectly. Class describes a type at runtime, and Main and System are just ordinary classes."),
+                q("An abstract class can contain?", "Both abstract and concrete methods", "Only abstract methods", "Only concrete methods", "Only static methods", "An abstract class can mix abstract methods (no body) with concrete methods (with body), and can also have fields and constructors. That flexibility is what separates it from a plain interface."),
+                q("Which of these is a checked exception?", "IOException", "NullPointerException", "ArithmeticException", "ArrayIndexOutOfBoundsException", "IOException is a checked exception, so the compiler forces you to catch or declare it. The other three are unchecked exceptions (subclasses of RuntimeException)."),
+                q("HashMap stores data as?", "Key-value pairs", "Index-value pairs", "Sorted lists only", "Stack frames", "HashMap stores key-value pairs, where each key maps to one value. Index-value pairs describe arrays and lists, and a HashMap is neither sorted nor a stack."),
+                q("In an instance method, 'this' refers to?", "The current object", "The parent class", "The main thread", "The static context", "Inside an instance method, this refers to the object the method was called on. The parent class is reached with super, and static methods have no this at all."),
+                q("Which method compares the CONTENT of two Strings?", "equals()", "==", "compareRef()", "same()", "equals() compares the content of two Strings. == compares references (whether both variables point to the same object), and compareRef() and same() do not exist."),
+                q("Methods in an interface (without a modifier) are implicitly?", "public abstract", "private", "protected final", "static", "Interface methods with no modifier are implicitly public and abstract. They are never private or protected by default, and static must be written explicitly."),
+                q("Which keyword lets only one thread run a block at a time?", "synchronized", "volatile", "transient", "native", "synchronized lets only one thread enter a block or method at a time. volatile only guarantees visibility, transient skips serialization and native marks code written in another language."),
+                q("What is the wrapper class of the primitive int?", "Integer", "Int", "Number", "Long", "Integer is the wrapper class of int. Int does not exist, Number is the abstract parent of the numeric wrapper classes, and Long wraps the primitive long."),
+                q("What does ArrayList.size() return?", "Number of elements", "Capacity of the list", "Last index", "Memory used in bytes", "size() returns how many elements are currently in the list. It is not the capacity (the internal array size), not the last index (size - 1) and not memory in bytes."),
+                q("Which loop is best to iterate a collection without an index?", "for-each loop", "do-while loop", "while(true) loop", "goto loop", "The for-each loop walks a collection without an index, like for (String s : list). do-while and while(true) need manual control, and goto does not exist in Java."),
+                qc("String a = \"hi\";\nString b = \"hi\";\nSystem.out.println(a == b);", "What does this code print?", "true", "false", "Compile error", "null", "String literals with the same text share one object in the String pool, so both variables point to it and == is true. new String(\"hi\") would create a separate object."),
+                qc("int[] arr = {1, 2, 3};\nSystem.out.println(arr.length);", "What does this code print?", "3", "2", "4", "Compile error", "For arrays, length is a field (no brackets) that holds the number of elements, which is 3. The last index is 2, and arr.length() with brackets would not compile."),
+                qc("try { int x = 5 / 0; }\ncatch (ArithmeticException e) { System.out.print(\"A\"); }\nfinally { System.out.print(\"B\"); }", "What does this code print?", "AB", "A", "B", "Compile error", "5 / 0 throws an ArithmeticException, so the catch block prints A. The finally block always runs afterwards and prints B, so the output is AB.")
         };
     }
 
     static Question[] moderate() {
         return new Question[]{
-                q("Which statement about Java Strings is true?", "They are immutable", "They are mutable", "They are primitive types", "They are always null-safe"),
-                q("Average time complexity of HashMap.get()?", "O(1)", "O(n)", "O(log n)", "O(n^2)"),
-                q("Which method did the garbage collector historically call before reclaiming an object?", "finalize()", "destroy()", "dispose()", "release()"),
-                q("What does new String(\"hi\") == new String(\"hi\") evaluate to?", "false", "true", "Compile error", "null"),
-                q("Which modifier on a class prevents it from being subclassed?", "final", "abstract", "protected", "volatile"),
-                q("An interface with exactly one abstract method is called?", "Functional interface", "Marker interface", "Sealed class", "Abstract class"),
-                q("Which Stream operation is a terminal operation?", "collect()", "filter()", "map()", "sorted()"),
-                q("What is printed? int x = 5; System.out.println(x++ + ++x);", "12", "11", "10", "13"),
-                q("In the JVM, where are objects allocated?", "Heap", "Stack", "CPU register", "Class file"),
-                q("Which of these is NOT a Java access modifier?", "friend", "protected", "private", "public"),
-                q("Which design pattern guarantees only one instance of a class?", "Singleton", "Factory", "Observer", "Decorator"),
-                q("What can go wrong if you override equals() but not hashCode()?", "HashMap and HashSet may misbehave", "Compile-time error", "Nothing, it is optional", "equals() stops working"),
-                q("Which of these collections is thread-safe?", "ConcurrentHashMap", "HashMap", "ArrayList", "HashSet"),
-                q("What does the generic wildcard <? extends Number> accept?", "Number or any subclass of it", "Only Number", "Any superclass of Number", "Any type at all"),
-                q("try-with-resources requires the resource to implement?", "AutoCloseable", "Serializable", "Cloneable", "Comparable"),
-                q("Which Java 8 class helps avoid NullPointerException?", "Optional", "Nullable", "Maybe", "Option"),
-                q("What does 0.1 + 0.2 == 0.3 evaluate to in Java?", "false", "true", "Compile error", "Throws an exception"),
-                q("Which method actually starts a new thread of execution?", "start()", "run()", "execute()", "begin()"),
-                q("Can a Java interface extend multiple interfaces?", "Yes", "No", "Only two", "Only if abstract"),
-                q("What is the direct superclass of both Error and Exception?", "Throwable", "RuntimeException", "Object", "Catchable")
+                q("Which statement about Java Strings is true?", "They are immutable", "They are mutable", "They are primitive types", "They are always null-safe", "A String's content cannot change after it is created; methods like concat() return a new String. Strings are objects, not primitives, and they can be null."),
+                q("Average time complexity of HashMap.get()?", "O(1)", "O(n)", "O(log n)", "O(n^2)", "HashMap.get() uses the hash of the key to jump straight to a bucket, so it is O(1) on average. O(n) is only the worst case when many keys collide."),
+                q("Which method did the garbage collector historically call before reclaiming an object?", "finalize()", "destroy()", "dispose()", "release()", "finalize() was the method the garbage collector called before reclaiming an object (it is now deprecated). destroy(), dispose() and release() are not part of that mechanism."),
+                q("What does new String(\"hi\") == new String(\"hi\") evaluate to?", "false", "true", "Compile error", "null", "The new keyword always creates separate objects, and == compares references, not content. So the result is false; use equals() to compare the text."),
+                q("Which modifier on a class prevents it from being subclassed?", "final", "abstract", "protected", "volatile", "A final class cannot be extended. An abstract class is meant to be subclassed, protected only controls visibility, and volatile applies to fields, not classes."),
+                q("An interface with exactly one abstract method is called?", "Functional interface", "Marker interface", "Sealed class", "Abstract class", "An interface with exactly one abstract method is a functional interface and can be used with lambdas. A marker interface has no methods at all."),
+                q("Which Stream operation is a terminal operation?", "collect()", "filter()", "map()", "sorted()", "collect() is terminal: it triggers the processing and produces a result. filter, map and sorted are intermediate operations that return another stream and run lazily."),
+                q("What is printed? int x = 5; System.out.println(x++ + ++x);", "12", "11", "10", "13", "x++ gives 5 and then x becomes 6; ++x makes x 7 and gives 7. So 5 + 7 = 12. Post-increment uses the old value, pre-increment uses the new one."),
+                q("In the JVM, where are objects allocated?", "Heap", "Stack", "CPU register", "Class file", "Objects are allocated on the heap, which is shared and cleaned by the garbage collector. The stack holds local variables and method calls, and a CPU register or class file never stores objects."),
+                q("Which of these is NOT a Java access modifier?", "friend", "protected", "private", "public", "friend is a C++ keyword. Java's access levels are public, protected, private and the default (package-private) when no modifier is written."),
+                q("Which design pattern guarantees only one instance of a class?", "Singleton", "Factory", "Observer", "Decorator", "Singleton ensures a class has only one instance and gives global access to it. Factory creates objects, Observer notifies listeners and Decorator adds behavior."),
+                q("What can go wrong if you override equals() but not hashCode()?", "HashMap and HashSet may misbehave", "Compile-time error", "Nothing, it is optional", "equals() stops working", "Equal objects must return equal hash codes. If you override only equals(), HashMap and HashSet may fail to find objects or store duplicates. It still compiles and equals() itself works."),
+                q("Which of these collections is thread-safe?", "ConcurrentHashMap", "HashMap", "ArrayList", "HashSet", "ConcurrentHashMap is built to be used safely by many threads. HashMap, ArrayList and HashSet are not synchronized and can break under concurrent modification."),
+                q("What does the generic wildcard <? extends Number> accept?", "Number or any subclass of it", "Only Number", "Any superclass of Number", "Any type at all", "? extends Number is an upper bound: it accepts Number and any subclass such as Integer or Double. Any superclass would be ? super Number, and any type at all is plain ?."),
+                q("try-with-resources requires the resource to implement?", "AutoCloseable", "Serializable", "Cloneable", "Comparable", "try-with-resources calls close() automatically, so the resource must implement AutoCloseable (or Closeable). Serializable, Cloneable and Comparable have nothing to do with closing."),
+                q("Which Java 8 class helps avoid NullPointerException?", "Optional", "Nullable", "Maybe", "Option", "Optional (Java 8) wraps a value that may be absent and forces the caller to handle the empty case. Nullable, Maybe and Option are not part of the standard library."),
+                q("What does 0.1 + 0.2 == 0.3 evaluate to in Java?", "false", "true", "Compile error", "Throws an exception", "0.1 and 0.2 cannot be stored exactly in binary floating point, so the sum is 0.30000000000000004, which is not equal to 0.3. Compare doubles with a small tolerance instead."),
+                q("Which method actually starts a new thread of execution?", "start()", "run()", "execute()", "begin()", "start() creates a new thread and then calls run() on it. Calling run() directly just executes the code in the current thread, and execute() and begin() are not Thread methods."),
+                q("Can a Java interface extend multiple interfaces?", "Yes", "No", "Only two", "Only if abstract", "An interface can extend any number of interfaces, like interface C extends A, B. Java forbids multiple inheritance of classes, but not of interfaces."),
+                q("What is the direct superclass of both Error and Exception?", "Throwable", "RuntimeException", "Object", "Catchable", "Throwable is the root of both Error and Exception. RuntimeException is a subclass of Exception, Object is higher up, and Catchable does not exist."),
+                qc("int i = 0;\ni = i++ + i++;\nSystem.out.println(i);", "What does this code print?", "1", "0", "2", "3", "The first i++ gives 0 and makes i equal 1, the second i++ gives 1. The sum 0 + 1 = 1 is then assigned to i, overwriting the incremented value, so it prints 1."),
+                qc("Integer a = 127, b = 127;\nInteger c = 128, d = 128;\nSystem.out.println((a == b) + \" \" + (c == d));", "What does this code print?", "true false", "true true", "false false", "false true", "Integer objects from -128 to 127 are cached, so a and b are the same object (true). 128 is outside the cache, so c and d are different objects (false). Use equals() to compare wrapper values."),
+                qc("List<Integer> list = new ArrayList<>();\nlist.add(1); list.add(2); list.add(3);\nlist.remove(1);\nSystem.out.println(list);", "What does this code print?", "[1, 3]", "[2, 3]", "[1, 2]", "[1, 2, 3]", "remove(1) with an int argument removes the element at index 1 (the value 2), not the value 1, so the list becomes [1, 3]. To remove by value you would use remove(Integer.valueOf(1)).")
         };
     }
 
@@ -222,10 +257,35 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
     String loseMsg = "";
     boolean muted = false;
 
+    // review of mistakes, achievements and pop-up toasts
+    final List<String[]> missed = new ArrayList<>();   // {question, code, your answer, correct answer, why}
+    int reviewPage = 0, snippetCorrect = 0;
+    State reviewFrom = State.MENU;                     // screen to return to after the review
+    final Set<String> unlocked = new LinkedHashSet<>();
+    final List<String> toastQueue = new ArrayList<>();
+    String toastTitle = "";
+    double toastT = -1;                                // -1 = no toast on screen
+
+    static final String[][] ACH = {
+            {"first", "First Blood", "Answer your first question correctly"},
+            {"streak5", "Hot Streak", "Get 5 correct answers in a row"},
+            {"streak10", "Unstoppable", "Get 10 correct answers in a row"},
+            {"speed", "Speed Demon", "Answer correctly with over 80% of the time left"},
+            {"reader", "Code Reader", "Answer 3 code-snippet questions in one game"},
+            {"win0", "Beginner Cleared", "Finish the BEGINNER level"},
+            {"win1", "Intermediate Cleared", "Finish the INTERMEDIATE level"},
+            {"win2", "Moderate Cleared", "Finish the MODERATE level"},
+            {"perfect", "Flawless", "Finish a level without losing a life"},
+            {"survivor", "Close Call", "Finish a level with only 1 life left"},
+            {"pure", "Pure Skill", "Finish a level without using a lifeline"},
+            {"champion", "Code Master", "Clear all three levels"}
+    };
+
     // player, pause, lifelines, saved scores
     static final int BOARD_SIZE = 5;
     static final File SCORE_FILE = new File("codequest_scores.txt");
     static final File BOARD_FILE = new File("codequest_leaderboard.txt");
+    static final File ACH_FILE = new File("codequest_achievements.txt");
     String playerName = "";
     final StringBuilder nameBuf = new StringBuilder();
     boolean paused = false;
@@ -246,14 +306,19 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
     // clickable areas
     final Rectangle[] cards = new Rectangle[3];
     final Rectangle[] ans = new Rectangle[4];
-    final Rectangle retryBtn = new Rectangle(230, 594, 250, 62);
-    final Rectangle menuBtn = new Rectangle(520, 594, 250, 62);
+    final Rectangle retryBtn = new Rectangle(100, 594, 240, 62);
+    final Rectangle reviewBtn = new Rectangle(380, 594, 240, 62);
+    final Rectangle menuBtn = new Rectangle(660, 594, 240, 62);
+    final Rectangle achBtn = new Rectangle(570, 16, 210, 38);   // menu: achievements button
+    final Rectangle prevBtn = new Rectangle(270, 598, 200, 50); // review: previous mistake
+    final Rectangle nextBtn = new Rectangle(530, 598, 200, 50); // review: next mistake
     final Rectangle backBtn = new Rectangle(14, 24, 52, 40);
     final Rectangle lbBtn = new Rectangle(790, 16, 190, 38);   // menu: leaderboard button
     final Rectangle nameBtn = new Rectangle(20, 16, 330, 38);  // menu: change name
     final Rectangle[] lifeBtn = new Rectangle[3];
-    // hover: 0-2 cards, 3-6 answers, 7 retry, 8 menu, 9 back, 10 leaderboard, 11 name, 12-14 lifelines
-    final float[] hover = new float[15];
+    // hover: 0-2 cards, 3-6 answers, 7 retry, 8 menu, 9 back, 10 leaderboard, 11 name, 12-14 lifelines,
+    //        15 achievements, 16 review, 17 previous, 18 next
+    final float[] hover = new float[20];
     int hoverIdx = -1;
 
     // background
@@ -291,6 +356,7 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
 
         for (int i = 0; i < 3; i++) boards.add(new ArrayList<>());
         loadData();
+        loadAch();
         if (playerName.isEmpty()) state = State.NAME; // first time: ask for a name
 
         new Timer(16, this).start(); // ~60 frames per second
@@ -320,6 +386,9 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
         newBest = false;
         boardRank = -1;
         Arrays.fill(lifeUsed, false);
+        missed.clear();
+        snippetCorrect = 0;
+        reviewPage = 0;
         maxLives = LEVEL_LIVES[lvl];
         lives = maxLives;
         particles.clear();
@@ -363,6 +432,11 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
             lastGain = 100 + (int) (timeLeft / timeMax * 100) + Math.min(streak - 1, 5) * 20;
             score += lastGain;
             result = 1;
+            unlock("first");
+            if (streak >= 5) unlock("streak5");
+            if (streak >= 10) unlock("streak10");
+            if (timeLeft / timeMax > 0.8) unlock("speed");
+            if (questions.get(qIndex).code != null && ++snippetCorrect >= 3) unlock("reader");
             burst(r.getCenterX(), r.getCenterY(), new Color(70, 255, 150), 45, 6.5);
             floatText("+" + lastGain, r.getCenterX(), r.y, new Color(70, 255, 150), 36);
             flash(new Color(70, 255, 150), 0.16f);
@@ -371,6 +445,9 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
             lives--;
             streak = 0;
             result = (idx == -2) ? 2 : 0;
+            Question cq = questions.get(qIndex);
+            missed.add(new String[]{cq.text, cq.code == null ? "" : cq.code,
+                    idx >= 0 ? shown[idx] : "(time ran out)", shown[correctIdx], cq.why});
             shake = 18;
             flash(new Color(255, 40, 70), 0.28f);
             floatText("-1 LIFE", 880, 92, new Color(255, 90, 110), 24);
@@ -394,11 +471,67 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
         }
     }
 
+    // =====================================================================
+    //  ACHIEVEMENTS + REVIEW
+    // =====================================================================
+    void unlock(String id) {
+        if (!unlocked.add(id)) return;
+        saveAch();
+        for (String[] a : ACH) if (a[0].equals(id)) toastQueue.add(a[1]);
+    }
+
+    void loadAch() {
+        try (BufferedReader br = new BufferedReader(new FileReader(ACH_FILE))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                line = line.trim();
+                for (String[] a : ACH) if (a[0].equals(line)) unlocked.add(line);
+            }
+        } catch (IOException | RuntimeException ex) {
+            // file missing: nothing unlocked yet
+        }
+    }
+
+    void saveAch() {
+        try (PrintWriter out = new PrintWriter(new FileWriter(ACH_FILE))) {
+            for (String id : unlocked) out.println(id);
+        } catch (IOException ex) {
+            System.err.println("Could not save achievements: " + ex.getMessage());
+        }
+    }
+
+    void openReview() {
+        reviewFrom = state;
+        reviewPage = 0;
+        floats.clear();
+        particles.clear();
+        changeState(State.REVIEW);
+    }
+
+    void leaveReview() {
+        changeState(reviewFrom == State.WIN || reviewFrom == State.LOSE ? reviewFrom : State.MENU);
+    }
+
+    void reviewMove(int d) {
+        if (missed.isEmpty()) return;
+        reviewPage = (reviewPage + d + missed.size()) % missed.size();
+    }
+
+    /** wrong answer / time-up: the player moves on with a click, ENTER or SPACE */
+    void continueFromFeedback() {
+        if (state == State.FEEDBACK && result != 1 && stateTime > 0.5) afterFeedback();
+    }
+
     void enterWin() {
         changeState(State.WIN);
         recordResult();
         scoreShown = 0;
         particles.clear();
+        unlock("win" + level);
+        if (lives == maxLives) unlock("perfect");
+        if (lives == 1) unlock("survivor");
+        if (!lifeUsed[0] && !lifeUsed[1] && !lifeUsed[2]) unlock("pure");
+        if (unlocked.contains("win0") && unlocked.contains("win1") && unlocked.contains("win2")) unlock("champion");
         for (int i = 0; i < 4; i++) firework();
         confetti(W / 2.0, 150, 120);
         tones(new int[]{523, 659, 784, 1047, 784, 1047}, new int[]{120, 120, 120, 220, 100, 400});
@@ -651,6 +784,15 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
         frame++;
         stateTime += 1 / 60.0;
 
+        if (toastT >= 0) {                      // achievement pop-up timing
+            toastT += 1 / 60.0;
+            if (toastT > 3.4) toastT = -1;
+        } else if (!toastQueue.isEmpty()) {
+            toastTitle = toastQueue.remove(0);
+            toastT = 0;
+            tones(new int[]{784, 1047, 1319}, new int[]{80, 80, 180});
+        }
+
         for (int i = 0; i < sx.length; i++) {
             sy[i] += sv[i];
             if (sy[i] > H) { sy[i] = 0; sx[i] = rnd.nextDouble() * W; }
@@ -683,7 +825,8 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
                 break;
             case FEEDBACK:
                 cardT = 2.0;
-                if (stateTime > (result == 1 ? 0.95 : 1.8)) afterFeedback();
+                // correct answer: move on by itself; wrong / time-up: wait so the player can read the explanation
+                if (result == 1 && stateTime > 0.95) afterFeedback();
                 break;
             case WIN:
                 if (stateTime < 8 && frame % 4 == 0) confetti(rnd.nextDouble() * W, -10, 3);
@@ -842,12 +985,15 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
             case NAME: drawNameScreen(g); break;
             case MENU: drawMenu(g); break;
             case LEADERBOARD: drawLeaderboard(g); break;
+            case ACHIEVEMENTS: drawAchievements(g); break;
+            case REVIEW: drawReview(g); break;
             case PLAYING:
             case FEEDBACK: drawGame(g); break;
             case WIN: drawWin(g); break;
             case LOSE: drawLose(g); break;
         }
         drawParticles(g);
+        drawToast(g);
 
         if (flashA > 0) {
             g.setColor(alpha(flashC, (int) (flashA * 255)));
@@ -864,6 +1010,7 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
         switch (state) {
             case NAME:
             case LEADERBOARD:
+            case ACHIEVEMENTS:
             case MENU: return Color.getHSBColor((float) ((frame * 0.002) % 1.0), 0.7f, 1f);
             case PLAYING:
             case FEEDBACK: return LEVEL_COLORS[level];
@@ -947,9 +1094,10 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
 
         drawPill(g, nameBtn, "PLAYER: " + playerName + "   [N]", new Color(110, 120, 255), hover[11], 0);
         drawPill(g, lbBtn, "LEADERBOARD  [L]", GOLD, hover[10], 1);
+        drawPill(g, achBtn, "ACHIEVEMENTS " + unlocked.size() + "/" + ACH.length + " [A]", new Color(255, 140, 90), hover[15], 1);
 
         textAt(g, "Click a level  or  press 1 / 2 / 3 to start", W / 2.0, 622, ui(Font.PLAIN, 18), alpha(Color.WHITE, 175), 1);
-        textAt(g, "Answer all 20 questions before your lives run out!      M = sound on/off      N = name      L = leaderboard", W / 2.0, 652,
+        textAt(g, "Answer every question before your lives run out!     M = sound     N = name     L = leaderboard     A = achievements", W / 2.0, 652,
                 ui(Font.PLAIN, 14), alpha(Color.WHITE, 110), 1);
     }
 
@@ -978,7 +1126,7 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
         g.setColor(alpha(c, 90));
         g.fill(new Rectangle2D.Double(30, 183, w - 60, 2));
 
-        textAt(g, "20 QUESTIONS", w / 2, 208, ui(Font.BOLD, 18), c, 1);
+        textAt(g, BANK[i].length + " QUESTIONS", w / 2, 208, ui(Font.BOLD, 18), c, 1);
 
         int n = LEVEL_LIVES[i];
         double startX = w / 2 - (n * 24) / 2.0 + 12;
@@ -1025,13 +1173,19 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
         gc.draw(card);
         textAt(gc, "// QUESTION " + (qIndex + 1), 100, 152, code(Font.BOLD, 16), lc, 0);
 
-        Font qf = ui(Font.BOLD, 30);
-        gc.setFont(qf);
-        List<String> lines = wrap(questions.get(qIndex).text, gc.getFontMetrics(), 780);
-        double lh = 42;
-        double startY = 124 + 255 / 2.0 + 12 - (lines.size() - 1) * lh / 2.0;
-        for (int i = 0; i < lines.size(); i++) {
-            textAt(gc, lines.get(i), W / 2.0, startY + i * lh, qf, Color.WHITE, 1);
+        if (state == State.FEEDBACK && result != 1) {
+            drawExplanation(gc, questions.get(qIndex)); // wrong answer: show the correct answer + why
+        } else if (questions.get(qIndex).code != null) {
+            drawCodeQuestion(gc, questions.get(qIndex), lc);
+        } else {
+            Font qf = ui(Font.BOLD, 30);
+            gc.setFont(qf);
+            List<String> lines = wrap(questions.get(qIndex).text, gc.getFontMetrics(), 780);
+            double lh = 42;
+            double startY = 124 + 255 / 2.0 + 12 - (lines.size() - 1) * lh / 2.0;
+            for (int i = 0; i < lines.size(); i++) {
+                textAt(gc, lines.get(i), W / 2.0, startY + i * lh, qf, Color.WHITE, 1);
+            }
         }
         gc.dispose();
 
@@ -1053,6 +1207,10 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
             }
             double s = 1 + Math.max(0, 0.25 - stateTime * 1.2);
             textAt(g, msg, W / 2.0, 612, ui(Font.BOLD, (int) (24 * s)), mc, 1);
+            if (result != 1 && stateTime > 0.5) {
+                textAt(g, "Click or press SPACE to continue", 932, 660, ui(Font.BOLD, 16),
+                        alpha(Color.WHITE, (int) (170 + 80 * Math.sin(frame * 0.12))), 2);
+            }
         } else if (streak >= 2) {
             double pl = 0.5 + 0.5 * Math.sin(frame * 0.2);
             textAt(g, "STREAK x" + streak + "  - bonus points!", W / 2.0, 612, ui(Font.BOLD, 22),
@@ -1070,6 +1228,234 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
             textAt(g, "Press P to resume", W / 2.0, 400, ui(Font.PLAIN, 22),
                     alpha(Color.WHITE, (int) (150 + 80 * Math.sin(frame * 0.1))), 1);
         }
+    }
+
+    /** question text + a code box (for the "what does this print?" questions) */
+    void drawCodeQuestion(Graphics2D g, Question qu, Color lc) {
+        Font qf = ui(Font.BOLD, 22);
+        g.setFont(qf);
+        List<String> ql = wrap(qu.text, g.getFontMetrics(), 780);
+        double y = 186;
+        for (int i = 0; i < ql.size() && i < 2; i++) {
+            textAt(g, ql.get(i), 100, y, qf, Color.WHITE, 0);
+            y += 28;
+        }
+        drawCodeBox(g, qu.code, 100, y - 6, 800, lc);
+    }
+
+    /** dark "editor" box with line numbers and simple syntax colours; returns its height */
+    double drawCodeBox(Graphics2D g, String codeText, double x, double top, double w, Color accent) {
+        String[] lines = codeText.split("\n");
+        double lh = 24, h = lines.length * lh + 16;
+        RoundRectangle2D box = new RoundRectangle2D.Double(x, top, w, h, 14, 14);
+        g.setColor(new Color(8, 10, 24, 240));
+        g.fill(box);
+        g.setColor(alpha(accent, 130));
+        g.setStroke(new BasicStroke(1.5f));
+        g.draw(box);
+        Font cf = code(Font.PLAIN, 18);
+        for (int i = 0; i < lines.length; i++) {
+            double cy = top + 8 + lh / 2 + i * lh;
+            textAt(g, String.valueOf(i + 1), x + 30, cy, code(Font.PLAIN, 14), alpha(Color.WHITE, 70), 2);
+            drawCodeLine(g, lines[i], x + 46, cy, cf);
+        }
+        return h;
+    }
+
+    void drawCodeLine(Graphics2D g, String line, double x, double cy, Font f) {
+        g.setFont(f);
+        FontMetrics fm = g.getFontMetrics();
+        Matcher m = TOKEN.matcher(line);
+        double px = x;
+        while (m.find()) {
+            String t = m.group();
+            Color c;
+            if (t.startsWith("\"")) c = new Color(120, 230, 150);              // strings
+            else if (t.startsWith("//")) c = new Color(110, 120, 150);         // comments
+            else if (KEYWORDS.contains(t)) c = new Color(255, 120, 200);       // keywords
+            else if (Character.isDigit(t.charAt(0))) c = new Color(255, 170, 80); // numbers
+            else if (Character.isUpperCase(t.charAt(0))) c = new Color(110, 200, 255); // class names
+            else c = new Color(225, 230, 245);
+            textAt(g, t, px, cy, f, c, 0);
+            px += fm.stringWidth(t);
+        }
+    }
+
+    Shape star(double cx, double cy, double r) {
+        Path2D.Double p = new Path2D.Double();
+        for (int i = 0; i < 10; i++) {
+            double a = -Math.PI / 2 + i * Math.PI / 5, rr = (i % 2 == 0) ? r : r * 0.45;
+            double px = cx + Math.cos(a) * rr, py = cy + Math.sin(a) * rr;
+            if (i == 0) p.moveTo(px, py); else p.lineTo(px, py);
+        }
+        p.closePath();
+        return p;
+    }
+
+    /** "ACHIEVEMENT UNLOCKED" banner that slides in from the top */
+    void drawToast(Graphics2D g) {
+        if (toastT < 0) return;
+        double in = easeOut(clamp(toastT / 0.4, 0, 1));
+        double out = clamp((3.4 - toastT) / 0.4, 0, 1);
+        double y = -74 + 86 * Math.min(in, out);
+        RoundRectangle2D r = new RoundRectangle2D.Double(W / 2.0 - 210, y, 420, 62, 22, 22);
+        g.setColor(alpha(GOLD, 60));
+        g.setStroke(new BasicStroke(10f));
+        g.draw(r);
+        g.setColor(new Color(14, 16, 38, 248));
+        g.fill(r);
+        g.setColor(GOLD);
+        g.setStroke(new BasicStroke(2f));
+        g.draw(r);
+        g.fill(star(W / 2.0 - 172, y + 31, 17 + 2 * Math.sin(toastT * 8)));
+        textAt(g, "ACHIEVEMENT UNLOCKED", W / 2.0 - 138, y + 20, code(Font.BOLD, 12), GOLD, 0);
+        textAt(g, toastTitle, W / 2.0 - 138, y + 42, ui(Font.BOLD, 21), Color.WHITE, 0);
+    }
+
+    // =====================================================================
+    //  ACHIEVEMENTS SCREEN
+    // =====================================================================
+    void drawAchievements(Graphics2D g) {
+        drawBackButton(g);
+        drawWaveText(g, "ACHIEVEMENTS", W / 2.0, 72, 58, 6, true, null);
+        textAt(g, unlocked.size() + " / " + ACH.length + " unlocked", W / 2.0, 122, ui(Font.BOLD, 18), GOLD, 1);
+        for (int i = 0; i < ACH.length; i++) {
+            boolean on = unlocked.contains(ACH[i][0]);
+            double x = 60 + (i % 2) * 450, y = 150 + (i / 2) * 74;
+            RoundRectangle2D rr = new RoundRectangle2D.Double(x, y, 430, 64, 20, 20);
+            if (on) {
+                g.setColor(alpha(GOLD, 40));
+                g.setStroke(new BasicStroke(8f));
+                g.draw(rr);
+            }
+            g.setPaint(new GradientPaint(0, (float) y, new Color(38, 42, 88, 235), 0, (float) (y + 64), new Color(18, 20, 48, 235)));
+            g.fill(rr);
+            g.setColor(on ? alpha(GOLD, 220) : new Color(255, 255, 255, 45));
+            g.setStroke(new BasicStroke(2f));
+            g.draw(rr);
+
+            g.setColor(on ? alpha(GOLD, 60) : new Color(255, 255, 255, 18));
+            g.fill(new Ellipse2D.Double(x + 12, y + 12, 40, 40));
+            if (on) {
+                g.setColor(GOLD);
+                g.fill(star(x + 32, y + 32, 15));
+            } else {
+                textAt(g, "?", x + 32, y + 32, ui(Font.BOLD, 24), new Color(255, 255, 255, 80), 1);
+            }
+            textAt(g, ACH[i][1], x + 66, y + 24, ui(Font.BOLD, 19), on ? Color.WHITE : new Color(255, 255, 255, 120), 0);
+            textAt(g, ACH[i][2], x + 66, y + 46, ui(Font.PLAIN, 14), alpha(Color.WHITE, on ? 170 : 90), 0);
+        }
+        textAt(g, "ESC = back", W / 2.0, 640, ui(Font.PLAIN, 14), alpha(Color.WHITE, 100), 1);
+    }
+
+    // =====================================================================
+    //  REVIEW SCREEN  (the questions you got wrong)
+    // =====================================================================
+    void drawReview(Graphics2D g) {
+        drawBackButton(g);
+        drawWaveText(g, "REVIEW", W / 2.0, 62, 46, 5, false, new Color(255, 170, 60));
+        if (missed.isEmpty()) {
+            drawWaveText(g, "NO MISTAKES!", W / 2.0, 300, 64, 8, true, null);
+            textAt(g, "You did not miss a single question in this game.", W / 2.0, 370, ui(Font.PLAIN, 22), alpha(Color.WHITE, 190), 1);
+            textAt(g, "ESC = back", W / 2.0, 640, ui(Font.PLAIN, 14), alpha(Color.WHITE, 100), 1);
+            return;
+        }
+        String[] m = missed.get(reviewPage);
+        Color lc = LEVEL_COLORS[level], red = new Color(255, 105, 125), green = new Color(70, 255, 150);
+
+        RoundRectangle2D card = new RoundRectangle2D.Double(68, 108, 864, 474, 30, 30);
+        g.setColor(alpha(lc, 35));
+        g.setStroke(new BasicStroke(12f));
+        g.draw(card);
+        g.setPaint(new GradientPaint(0, 108, new Color(36, 40, 84, 238), 0, 582, new Color(18, 20, 48, 238)));
+        g.fill(card);
+        g.setColor(alpha(lc, 200));
+        g.setStroke(new BasicStroke(2f));
+        g.draw(card);
+
+        textAt(g, "// MISTAKE " + (reviewPage + 1) + " OF " + missed.size() + "   (" + LEVEL_NAMES[level] + ")", 100, 138, code(Font.BOLD, 16), lc, 0);
+
+        Font qf = ui(Font.BOLD, 23);
+        g.setFont(qf);
+        List<String> ql = wrap(m[0], g.getFontMetrics(), 780);
+        double y = 176;
+        for (int i = 0; i < ql.size() && i < 2; i++) {
+            textAt(g, ql.get(i), 100, y, qf, Color.WHITE, 0);
+            y += 31;
+        }
+        y += 8;
+        if (!m[1].isEmpty()) {
+            y += drawCodeBox(g, m[1], 100, y - 12, 800, lc) + 8;
+        }
+
+        Font lab = code(Font.BOLD, 15), val = ui(Font.BOLD, 19);
+        g.setFont(val);
+        FontMetrics vm = g.getFontMetrics();
+        textAt(g, "YOUR ANSWER", 100, y + 14, lab, red, 0);
+        textAt(g, fit(m[2], vm, 640), 250, y + 14, val, red, 0);
+        textAt(g, "CORRECT ANSWER", 100, y + 42, lab, green, 0);
+        textAt(g, fit(m[3], vm, 640), 250, y + 42, val, green, 0);
+        g.setColor(alpha(GOLD, 70));
+        g.fillRect(100, (int) y + 58, 800, 1);
+        textAt(g, "WHY?", 100, y + 78, lab, GOLD, 0);
+        Font ef = ui(Font.PLAIN, 17);
+        g.setFont(ef);
+        List<String> el = wrap(m[4], g.getFontMetrics(), 800);
+        for (int i = 0; i < el.size() && i < 3; i++) {
+            textAt(g, el.get(i), 100, y + 100 + i * 23, ef, Color.WHITE, 0);
+        }
+
+        if (missed.size() > 1) {
+            drawButton(g, prevBtn, "<  PREVIOUS", new Color(110, 120, 255), hover[17]);
+            drawButton(g, nextBtn, "NEXT  >", new Color(110, 120, 255), hover[18]);
+        }
+        textAt(g, (reviewPage + 1) + " / " + missed.size(), W / 2.0, 623, ui(Font.BOLD, 16), alpha(Color.WHITE, 170), 1);
+    }
+
+    /** cuts a text with "..." so it fits into maxW pixels */
+    String fit(String s, FontMetrics fm, int maxW) {
+        if (fm.stringWidth(s) <= maxW) return s;
+        while (s.length() > 1 && fm.stringWidth(s + "...") > maxW) s = s.substring(0, s.length() - 1);
+        return s + "...";
+    }
+
+    /** wrong answer / time-up panel: your answer, the correct answer and a short reason */
+    void drawExplanation(Graphics2D g, Question qu) {
+        Graphics2D gx = (Graphics2D) g.create();
+        setAlpha(gx, (float) Math.min(1, stateTime * 4));
+
+        // the question again, small, so the player remembers what was asked
+        Font qf = ui(Font.BOLD, 18);
+        gx.setFont(qf);
+        List<String> ql = wrap(qu.text, gx.getFontMetrics(), 800);
+        double y = 178;
+        for (int i = 0; i < ql.size() && i < 2; i++) {
+            textAt(gx, ql.get(i), 100, y, qf, alpha(Color.WHITE, 210), 0);
+            y += 24;
+        }
+
+        Color red = new Color(255, 105, 125), green = new Color(70, 255, 150);
+        Font lab = code(Font.BOLD, 15), val = ui(Font.BOLD, 19);
+        gx.setFont(val);
+        FontMetrics vm = gx.getFontMetrics();
+
+        String mine = (result == 2 || selected < 0) ? "(time ran out)" : shown[selected];
+        textAt(gx, "YOUR ANSWER", 100, 232, lab, red, 0);
+        textAt(gx, fit(mine, vm, 640), 250, 232, val, red, 0);
+        textAt(gx, "CORRECT ANSWER", 100, 258, lab, green, 0);
+        textAt(gx, fit(shown[correctIdx], vm, 640), 250, 258, val, green, 0);
+
+        gx.setColor(alpha(GOLD, 70));
+        gx.fillRect(100, 273, 800, 1);
+        textAt(gx, "WHY?", 100, 292, lab, GOLD, 0);
+
+        Font ef = ui(Font.PLAIN, 17);
+        gx.setFont(ef);
+        List<String> el = wrap(qu.why, gx.getFontMetrics(), 800);
+        for (int i = 0; i < el.size() && i < 3; i++) {
+            textAt(gx, el.get(i), 100, 314 + i * 23, ef, Color.WHITE, 0);
+        }
+        gx.dispose();
     }
 
     void drawLifelines(Graphics2D g) {
@@ -1437,6 +1823,7 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
 
         drawButton(g, retryBtn, "PLAY AGAIN", LEVEL_COLORS[level], hover[7]);
         drawButton(g, menuBtn, "MENU", new Color(110, 120, 255), hover[8]);
+        drawButton(g, reviewBtn, "REVIEW (" + missed.size() + ")", new Color(255, 170, 60), hover[16]);
     }
 
     void drawTrophy(Graphics2D g) {
@@ -1514,6 +1901,7 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
 
         drawButton(g, retryBtn, "TRY AGAIN", new Color(255, 90, 60), hover[7]);
         drawButton(g, menuBtn, "MENU", new Color(110, 120, 255), hover[8]);
+        drawButton(g, reviewBtn, "REVIEW (" + missed.size() + ")", new Color(255, 170, 60), hover[16]);
     }
 
     // =====================================================================
@@ -1524,10 +1912,19 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
             case MENU:
                 for (int i = 0; i < 3; i++) if (cards[i].contains(p)) return i;
                 if (lbBtn.contains(p)) return 10;
+                if (achBtn.contains(p)) return 15;
                 if (nameBtn.contains(p)) return 11;
                 break;
             case LEADERBOARD:
                 if (backBtn.contains(p)) return 9;
+                break;
+            case ACHIEVEMENTS:
+                if (backBtn.contains(p)) return 9;
+                break;
+            case REVIEW:
+                if (backBtn.contains(p)) return 9;
+                if (missed.size() > 1 && prevBtn.contains(p)) return 17;
+                if (missed.size() > 1 && nextBtn.contains(p)) return 18;
                 break;
             case PLAYING:
                 if (backBtn.contains(p)) return 9;
@@ -1542,6 +1939,7 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
             case LOSE:
                 if (retryBtn.contains(p)) return 7;
                 if (menuBtn.contains(p)) return 8;
+                if (reviewBtn.contains(p)) return 16;
                 break;
             default:
                 break;
@@ -1561,15 +1959,26 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
     @Override
     public void mousePressed(MouseEvent e) {
         int h = hoverAt(e.getPoint());
+        if (state == State.FEEDBACK && result != 1 && h != 9) { // click anywhere to continue
+            continueFromFeedback();
+            return;
+        }
         if (h < 0) return;
         switch (state) {
             case MENU:
                 if (h < 3) startGame(h);
                 else if (h == 10) changeState(State.LEADERBOARD);
+                else if (h == 15) changeState(State.ACHIEVEMENTS);
                 else if (h == 11) editName();
                 break;
             case LEADERBOARD:
+            case ACHIEVEMENTS:
                 if (h == 9) toMenu();
+                break;
+            case REVIEW:
+                if (h == 9) leaveReview();
+                else if (h == 17) reviewMove(-1);
+                else if (h == 18) reviewMove(1);
                 break;
             case PLAYING:
                 if (h == 9) toMenu();
@@ -1583,6 +1992,7 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
             case LOSE:
                 if (h == 7) startGame(level);
                 else if (h == 8) toMenu();
+                else if (h == 16) openReview();
                 break;
             default:
                 break;
@@ -1603,9 +2013,18 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
             case LEADERBOARD:
                 if (k == KeyEvent.VK_ESCAPE || k == KeyEvent.VK_ENTER || k == KeyEvent.VK_L) toMenu();
                 break;
+            case ACHIEVEMENTS:
+                if (k == KeyEvent.VK_ESCAPE || k == KeyEvent.VK_ENTER || k == KeyEvent.VK_A) toMenu();
+                break;
+            case REVIEW:
+                if (k == KeyEvent.VK_ESCAPE || k == KeyEvent.VK_ENTER) leaveReview();
+                else if (k == KeyEvent.VK_LEFT) reviewMove(-1);
+                else if (k == KeyEvent.VK_RIGHT) reviewMove(1);
+                break;
             case MENU:
                 if (k == KeyEvent.VK_N) { editName(); skipTyped = true; }
                 else if (k == KeyEvent.VK_L) changeState(State.LEADERBOARD);
+                else if (k == KeyEvent.VK_A) changeState(State.ACHIEVEMENTS);
                 if (k == KeyEvent.VK_1 || k == KeyEvent.VK_NUMPAD1) startGame(0);
                 else if (k == KeyEvent.VK_2 || k == KeyEvent.VK_NUMPAD2) startGame(1);
                 else if (k == KeyEvent.VK_3 || k == KeyEvent.VK_NUMPAD3) startGame(2);
@@ -1623,11 +2042,13 @@ public class CodeQuest extends JPanel implements ActionListener, MouseListener, 
                 break;
             case FEEDBACK:
                 if (k == KeyEvent.VK_ESCAPE) toMenu();
+                else if (k == KeyEvent.VK_ENTER || k == KeyEvent.VK_SPACE) continueFromFeedback();
                 break;
             case WIN:
             case LOSE:
                 if (k == KeyEvent.VK_ENTER) startGame(level);
                 else if (k == KeyEvent.VK_ESCAPE) toMenu();
+                else if (k == KeyEvent.VK_R) openReview();
                 break;
         }
     }
